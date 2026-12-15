@@ -2358,9 +2358,9 @@ function finalizeMaintInspection(rec){
   if(def.length) rec.def=def.join(',');
   rec.crit=String(crit.length);
   rec.outcome=(crit.length||rec.truckStatus==='Off road')?'Fail':((att.length||def.length)?'Pass with defects':'Pass');
-  delete rec.autoRaise;   // v15.10: raising is no longer optional — every defective item goes to the Fault Log with a job card
+  const auto=rec.autoRaise==='on'; delete rec.autoRaise;   // v15.11: the person decides with the tick box (on by default)
   compactRec(rec);
-  return def.length?raiseInspectionJobs(rec):0;
+  return (auto&&def.length)?raiseInspectionJobs(rec):0;
 }
 function latestInspection(vid){
   let best=null; (STATE.data.maintInspections||[]).forEach(r=>{ if(r.vehicleId!==vid) return; if(!best||r.date>=best.date) best=r; }); return best;
@@ -2400,7 +2400,7 @@ function miFormHTML(){
         <div><label>Next Inspection Due</label><input type="date" name="nextDue"></div>
         <div style="grid-column:1/-1"><label>Findings / remarks</label><input type="text" name="findings" placeholder="What was found and what is needed"></div>
       </div>
-      <div class="dim small" style="margin-top:6px;">Each defective item is logged in the Fault Log and a job card is opened automatically.</div>
+      <label class="chk-inline"><input type="checkbox" name="autoRaise" checked> Log each defective item in the Fault Log and open a job card (untick to save the inspection only)</label>
       <div class="form-actions"><button type="submit" class="btn primary">Save Inspection</button><span class="dim small">Shared by the Inspections and Maintenance tabs.</span></div>
     </form>
   </details>`;
@@ -3005,7 +3005,7 @@ function attachEvents(){
       for(const [k,v] of fd.entries()){ rec[k]=v; }
       if(dept==='transport') normalizeCombo(rec);
       let jobs = 0;
-      if(dept==='pretrip' && form.hasAttribute('data-check-form')){ finalizeCheck(rec); raiseDefectsFromCheck(rec); }
+      if(dept==='pretrip' && form.hasAttribute('data-check-form')){ const autoR=rec.autoRaise==='on'; delete rec.autoRaise; finalizeCheck(rec); raiseDefectsFromCheck(rec,!autoR); }
       if(dept==='maintInspections') jobs = finalizeMaintInspection(rec);
       if(dept==='maintenance') prepMaintRec(rec);
       let issueAdded=false; if(dept==='fuel') issueAdded=finalizeFuelEntry(rec);
@@ -5562,7 +5562,7 @@ function attachEventsV10(app){
   }));
   app.querySelectorAll('[data-close-install]').forEach(el=>el.addEventListener('click',e=>{ if(e.target===el||el.tagName==='BUTTON'){ STATE.installHelp=false; render(); } }));
 }
-const APP_VERSION='v15.10 · 27 Nov 2026';
+const APP_VERSION='v15.11 · 27 Nov 2026';
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
   const hadSW=!!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__swReload){ window.__swReload=1; const go=()=>{ let busy=false; try{ busy=window.fdAnyEntryDirty&&window.fdAnyEntryDirty(); }catch(e){} if(busy) setTimeout(go,5000); else location.reload(); }; go(); } });   // v15.9: wait until nobody is mid-entry before reloading for an update
@@ -7053,8 +7053,8 @@ function finalizeCheck(rec){
   return compactRec(rec);
 }
 /* after a check is saved, each defect becomes a fault report + job card automatically */
-function raiseDefectsFromCheck(rec){
-  const refs=[]; const bad=splitKeys(rec.defects);
+function raiseDefectsFromCheck(rec,skipDefects){
+  const refs=[]; const bad=skipDefects?[]:splitKeys(rec.defects);
   bad.forEach(k=>{
     const it=PRE_ITEMS.find(x=>x[0]===k); if(!it) return;
     const d=raiseDefect({vehicleId:rec.vehicleId,date:rec.date,time:rec.time,trailer:rec.trailer,reportedBy:rec.driverName,system:it[4],desc:`${rec.type} defect — ${it[1]}`+(rec.notes?`: ${rec.notes}`:''),severity:it[2]?'Critical':'Major',vehStatus:rec.vehStatus,source:rec.type,srcId:rec.id,srcItem:k,immediate:rec.vehStatus==='OUT OF SERVICE'?'Truck tagged OUT OF SERVICE':''});
@@ -7083,14 +7083,15 @@ function prePostForm(type){
       </div>
       <div class="ws-sec">${type} checks — tick OK or record a defect</div>
       <div class="chk-grid">${checklistRows(PRE_ITEMS,'c_',['OK','Defect','N/A'])}</div>
-      <div class="form-grid"><div style="grid-column:1/-1"><label>Defect description / comment</label><input type="text" name="notes" placeholder="Describe any defect — it goes straight into the Fault Log"></div></div>
+      <div class="form-grid"><div style="grid-column:1/-1"><label>Defect description / comment</label><input type="text" name="notes" placeholder="Describe any defect"></div>
+        <div style="grid-column:1/-1;"><label class="chk-opt" style="display:inline-flex;gap:8px;align-items:center;"><input type="checkbox" name="autoRaise" checked> Log defects in the Fault Log and open a job card (untick to save the check only)</label></div></div>
       <div class="ws-sec">Declaration</div>
       <div class="form-grid">
         <div><label>Vehicle status</label><select name="vehStatus"><option>Roadworthy</option><option>Restricted (authorized)</option><option>OUT OF SERVICE</option></select></div>
         <div><label>Supervisor acknowledgement</label><input type="text" name="supervisor" placeholder="Supervisor name"></div>
         <div style="grid-column:1/-1;"><label class="chk-opt" style="display:inline-flex;gap:8px;align-items:center;"><input type="checkbox" name="driverSigned" value="Yes" required> I confirm this inspection is accurate (driver signature)</label></div>
       </div>
-      <div class="form-actions"><button type="submit" class="btn primary">Submit ${type} inspection</button><span class="dim small">A defect creates a Defect Report and Job Card automatically. A critical defect (tyres, brakes) puts the truck OUT OF SERVICE until QC release.</span></div>
+      <div class="form-actions"><button type="submit" class="btn primary">Submit ${type} inspection</button><span class="dim small">With the tick box on, a defect creates a Defect Report and Job Card. A critical defect (tyres, brakes) then puts the truck OUT OF SERVICE until QC release.</span></div>
     </form></details>`;
 }
 function prePostForms(){ return prePostForm('Pre-Trip')+prePostForm('Post-Trip'); }
@@ -7413,7 +7414,7 @@ function renderTyresPage(){
     body=wsForm('tyres','Fit a tyre (add to register)',[['serial','Tyre serial no.','text',0,1],['brand','Brand','text'],['size','Size','text',0,0,'e.g. 12.00R20'],['vehicleId','Truck','truck',0,1],['position','Wheel position','select',TYRE_POS,1],['fitDate','Date fitted','date',0,1],['fitOdo','Odometer at fitting (km)','number'],['cost','Purchase cost (₦)','number'],['status','Status','select',['Fitted','Spare']]],'tyre','Add tyre')+
     `<div class="table-wrap"><table><thead><tr><th>Serial</th><th>Brand / size</th><th>Truck · position</th><th>Fitted</th><th>Distance</th><th>Cost</th><th>Cost / km</th><th>Status</th><th></th></tr></thead><tbody>${D.tyres.length?[...D.tyres].sort((a,b)=>(a.fitDate||'')<(b.fitDate||'')?1:-1).map(t=>{ const km=wsTyreKm(t), tot=wsTyreTotal(t); return `<tr><td><b>${esc(t.serial)}</b></td><td>${esc((t.brand||'')+' '+(t.size||''))}</td><td>${wsVeh(t.vehicleId)} · ${esc(t.position||'')}</td><td>${esc(fmtDate(t.fitDate))}${t.fitOdo?'<div class="dim small">'+fmt(num(t.fitOdo))+' km</div>':''}</td><td>${km?fmt(km)+' km':'—'}</td><td>${naira(tot)}</td><td>${km?naira(tot/km,2):'—'}</td><td>${wsTag(t.status,t.status==='Fitted'?'green':t.status==='Scrapped'?'red':'grey')}${t.removeReason?'<div class="dim small">'+esc(t.removeReason)+'</div>':''}</td><td><div class="row-actions">${t.status==='Fitted'||t.status==='Spare'?`<button class="btn small" data-tyre-remove="${t.id}">Remove / scrap</button>`:''}<button class="btn ghost small" data-delete="tyres:${t.id}">Delete</button></div></td></tr>`; }).join(''):'<tr class="empty-row"><td colspan="9">No tyres registered yet.</td></tr>'}</tbody></table></div>`;
   } else {
-    body=wsForm('tyreInsp','Tyre inspection',[['date','Date','date',0,1],['vehicleId','Truck','truck',0,1],['position','Wheel position','select',TYRE_POS,1],['tread','Tread depth (mm)','number',0,1],['pressure','Pressure (psi, cold)','number'],['condition','Condition','select',['OK','Low tread','Uneven wear','Cut / damage','Bulge','Puncture','Failed'],1],['odometer','Odometer (km)','number'],['inspector','Inspector','text',0,1],['action','Action taken / recommended','text',0,0,'',1]],'tyreInsp','Save inspection')+
+    body=wsForm('tyreInsp','Tyre inspection',[['date','Date','date',0,1],['vehicleId','Truck','truck',0,1],['position','Wheel position','select',TYRE_POS,1],['tread','Tread depth (mm)','number',0,1],['pressure','Pressure (psi, cold)','number'],['condition','Condition','select',['OK','Low tread','Uneven wear','Cut / damage','Bulge','Puncture','Failed'],1],['odometer','Odometer (km)','number'],['inspector','Inspector','text',0,1],['action','Action taken / recommended','text',0,0,'',1],['raiseFault','Log in Fault Log and open job card if faulty?','select',['Yes','No'],0]],'tyreInsp','Save inspection')+
     `<div class="section-sub">A tread under 3 mm or any condition other than OK raises a Tyre/wheel defect automatically (Critical for a bulge or failure).</div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Truck · position</th><th>Tread</th><th>Pressure</th><th>Condition</th><th>Action</th><th>Inspector</th><th></th></tr></thead><tbody>${D.tyreInsp.length?[...D.tyreInsp].sort((a,b)=>a.date<b.date?1:-1).map(i=>`<tr><td>${esc(fmtDate(i.date))}</td><td>${wsVeh(i.vehicleId)} · ${esc(i.position)}</td><td>${i.tread?esc(i.tread)+' mm':'—'} ${num(i.tread)>0&&num(i.tread)<3?wsTag('low','red'):''}</td><td>${i.pressure?esc(i.pressure)+' psi':'—'}</td><td>${wsTag(i.condition,i.condition==='OK'?'green':/Bulge|Failed/.test(i.condition)?'red':'amber')}</td><td style="white-space:normal;">${esc(i.action||'—')}</td><td>${esc(i.inspector||'—')}</td><td><button class="btn ghost small" data-delete="tyreInsp:${i.id}">Delete</button></td></tr>`).join(''):'<tr class="empty-row"><td colspan="8">No tyre inspections logged yet.</td></tr>'}</tbody></table></div>`;
   }
   return wsHead('Tyre Register','Every tyre by serial, truck and position — fitting, inspections, removal and cost per km.')+
@@ -7588,7 +7589,8 @@ const WS_HOOKS={
   tyre(rec){ return null; },
   tyreInsp(rec){
     const t=num(rec.tread), bad=rec.condition!=='OK', low=t>0&&t<3;
-    if(bad||low){ const crit=/Bulge|Failed/.test(rec.condition); raiseDefect({vehicleId:rec.vehicleId,date:rec.date,system:'Tyre/wheel',desc:`Tyre ${rec.position}: ${rec.condition}${t?`, tread ${t} mm`:''}${rec.action?' — '+rec.action:''}`,severity:crit?'Critical':'Major',source:'Tyre inspection',reportedBy:rec.inspector}); showToast('Tyre defect raised in the Fault Log.'); }
+    const wantFault=rec.raiseFault!=='No'; delete rec.raiseFault;   // v15.11: the person decides
+    if(wantFault&&(bad||low)){ const crit=/Bulge|Failed/.test(rec.condition); raiseDefect({vehicleId:rec.vehicleId,date:rec.date,system:'Tyre/wheel',desc:`Tyre ${rec.position}: ${rec.condition}${t?`, tread ${t} mm`:''}${rec.action?' — '+rec.action:''}`,severity:crit?'Critical':'Major',source:'Tyre inspection',reportedBy:rec.inspector}); showToast('Tyre defect raised in the Fault Log.'); }
     return null;
   },
   jsa(rec){ rec.ref=wsRef('jsas','JSA'); if(rec.jobCardId&&!rec.vehicleId){ const j=STATE.data.jobcards.find(x=>x.id===rec.jobCardId); if(j) rec.vehicleId=j.vehicleId; } STATE.jsaJob=''; return null; },
